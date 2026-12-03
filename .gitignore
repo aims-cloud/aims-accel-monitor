@@ -1,0 +1,19 @@
+# 실제 서버 설정 및 환경변수
+servers.json
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# 수집 결과
+results/
+resource_state.json
+score_history.jsonl
+*.log
+
+# SSH 키
+*.pem
+*.key
