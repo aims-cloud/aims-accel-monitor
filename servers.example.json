@@ -1,0 +1,23 @@
+{
+  "timeout_sec": 0.8,
+  "command_timeout_sec": 2.0,
+  "servers": [
+    {
+      "name": "uDC #1",
+      "node_exporter": "http://<서버 IP 주소>:9100/metrics",
+      "accel_type": "gpu",
+      "accel_exporter": "http://<서버 IP 주소>:9400/metrics"
+    },
+    {
+      "name": "uDC #2",
+      "node_exporter": "http://<서버 IP 주소>:9100/metrics"
+    },
+    {
+      "name": "uDC #3",
+      "node_exporter": "http://<서버 IP 주소>:9100/metrics",
+      "accel_type": "npu",
+      "accel_exporter": "http://<서버 IP 주소>:6254/metrics",
+      "npu_status_cmd": "ssh -o BatchMode=yes -o ConnectTimeout=2 user@<서버 IP 주소> furiosactl list"
+    }
+  ]
+}
