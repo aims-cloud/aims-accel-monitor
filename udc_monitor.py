@@ -16,9 +16,12 @@ FIRST_SAMPLE_SEC = 1.0
 
 SECTIONS = [
     [('cpu', 'CPU 사용률(%)'), ('mem', '메모리 사용률(%)')],
+    [('gpu', 'GPU SM 활성률(%)'), ('gpu_mem', 'GPU 메모리 사용률(%)'), ('gpu_power', 'GPU 전력(W)'), ('gpu_temp', 'GPU 온도(°C)')],
 ]
 
 ROWS = [row for section in SECTIONS for row in section]
+
+GPU_KEYS = [k for k, _ in SECTIONS[1]]
 
 
 def load_config(path):
@@ -47,7 +50,8 @@ def collect(cfg, state, pool):
     jobs = {}
     for server in cfg['servers']:
         urls = [server['node_exporter']]
-        # CPU 버전은 node exporter만 조회
+        if server.get('accel_type') == 'gpu' and server.get('accel_exporter'):
+            urls.append(server['accel_exporter'])
         for url in urls:
             if url not in jobs:
                 jobs[url] = pool.submit(scrape, url, cfg['timeout'])
@@ -88,6 +92,12 @@ def parse(text):
 def values(metrics, name):
     return [v for _, v in metrics.get(name, ())]
 
+
+def raw(vals):
+    if not vals:
+        return None
+    return ' / '.join((f'{v:.0f}' if v.is_integer() else f'{v:.2f}' for v in vals))
+
 CPU_IDLE_MODES = ('mode="idle"', 'mode="iowait"', 'mode="steal"')
 
 
@@ -110,6 +120,13 @@ def mem_usage(m):
     return 100 * (1 - avail[0] / total[0]) if avail and total and total[0] else None
 
 
+def gpu_usage(m):
+    busy = values(m, 'DCGM_FI_PROF_SM_ACTIVE')
+    used = sum(values(m, 'DCGM_FI_DEV_FB_USED'))
+    cap = used + sum(values(m, 'DCGM_FI_DEV_FB_FREE')) + sum(values(m, 'DCGM_FI_DEV_FB_RESERVED'))
+    return {'gpu': 100 * sum(busy) / len(busy) if busy else None, 'gpu_mem': 100 * used / cap if cap else None, 'gpu_power': raw(values(m, 'DCGM_FI_DEV_POWER_USAGE')), 'gpu_temp': raw(values(m, 'DCGM_FI_DEV_GPU_TEMP'))}
+
+
 def server_usage(server, st, results):
     errors = []
     node = results[server['node_exporter']]
@@ -119,7 +136,17 @@ def server_usage(server, st, results):
     else:
         metrics = parse(node)
         usage = {'cpu': cpu_usage(metrics, st), 'mem': mem_usage(metrics)}
-
+    if server.get('accel_type') == 'gpu':
+        url = server.get('accel_exporter')
+        if url:
+            page = results[url]
+            if isinstance(page, Exception):
+                errors.append(page)
+                usage.update({key: 'ERR' for key in GPU_KEYS})
+            else:
+                usage.update(gpu_usage(parse(page)))
+        else:
+            usage.update({key: None for key in GPU_KEYS})
     return usage, errors
 
 
@@ -139,7 +166,7 @@ def c(code, s):
 
 
 def title_bar(total):
-    title = ' uDC CPU MONITOR '
+    title = ' uDC CPU, GPU MONITOR '
     now = time.strftime(' %Y.%m.%d %a %H:%M:%S %Z ').upper()
     fill = '-' * max(0, total - len(title) - len(now) - 8)
     return f"+-[{c('1;36', title)}]{fill}[{c('1;33', now)}]-+"
@@ -183,7 +210,7 @@ def render(columns):
 
 
 def main():
-    p = argparse.ArgumentParser(description='CPU 서버 자원 모니터')
+    p = argparse.ArgumentParser(description='CPU+GPU 서버 자원 모니터')
     p.add_argument('-n', '--interval', type=float, default=1.0, help='N초마다 갱신(기본1, 0이면 1회 출력)')
     p.add_argument('-c', '--config', default=os.environ.get('UDC_CONFIG', DEFAULT_CONFIG), help='서버 목록 설정 파일(기본: 실행 파일과 같은 폴더의 servers.json)')
     a = p.parse_args()
@@ -191,7 +218,7 @@ def main():
         p.error("interval must be finite and non-negative")
     cfg = load_config(a.config)
     state = [{} for _ in cfg['servers']]
-    workers = len(cfg['servers'])
+    workers = sum(1 + bool(s.get('accel_type') == 'gpu' and s.get('accel_exporter')) for s in cfg['servers'])
     with ThreadPoolExecutor(workers) as pool:
         collect(cfg, state, pool)
         time.sleep(FIRST_SAMPLE_SEC)
